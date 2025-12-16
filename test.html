@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BayesER: DDx Race Mode</title>
+    <style>
+        body { font-family: "Helvetica Neue", Arial, sans-serif; background-color: #f0f2f5; color: #333; max-width: 800px; margin: 0 auto; padding: 20px; }
+        h1 { text-align: center; color: #2c3e50; margin-bottom: 10px; }
+        p.subtitle { text-align: center; color: #7f8c8d; margin-top: 0; }
+        
+        .main-container { display: flex; flex-wrap: wrap; gap: 20px; }
+        .left-panel { flex: 1 1 300px; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+        .right-panel { flex: 1 1 400px; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); position: sticky; top: 20px; align-self: flex-start; }
+
+        h3 { border-bottom: 2px solid #eee; padding-bottom: 10px; margin-top: 0; color: #34495e; }
+
+        /* Sliders */
+        .slider-group { margin-bottom: 15px; }
+        .slider-label { display: flex; justify-content: space-between; font-weight: bold; font-size: 14px; margin-bottom: 5px; }
+        input[type=range] { width: 100%; cursor: pointer; }
+        
+        /* Findings */
+        .finding-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #f0f0f0; }
+        .finding-label { flex-grow: 1; font-weight: 500; }
+        .toggle-btn { display: flex; border: 1px solid #ccc; border-radius: 20px; overflow: hidden; }
+        .toggle-btn input { display: none; }
+        .toggle-btn label { padding: 6px 12px; cursor: pointer; font-size: 12px; background: #f9f9f9; transition: all 0.2s; }
+        .toggle-btn input:checked + label { background: #3498db; color: white; }
+        .toggle-btn label:first-of-type { border-right: 1px solid #ccc; }
+
+        /* Race Bars */
+        .disease-bar-group { margin-bottom: 25px; }
+        .disease-header { display: flex; justify-content: space-between; margin-bottom: 8px; font-weight: bold; }
+        .bar-container { background-color: #ecf0f1; height: 24px; border-radius: 12px; overflow: hidden; box-shadow: inset 0 1px 3px rgba(0,0,0,0.1); }
+        .bar-fill { height: 100%; width: 30%; transition: width 0.5s ease-out, background-color 0.5s; border-radius: 12px; }
+        
+        .ahf-color { background-color: #e74c3c; }
+        .copd-color { background-color: #f39c12; }
+        .pna-color { background-color: #27ae60; }
+
+        .prob-text { font-size: 1.2em; }
+    </style>
+</head>
+<body>
+
+    <h1>BayesER <span style="color:#e67e22;">Race Mode</span></h1>
+    <p class="subtitle">主訴：急性呼吸困難 (Acute Dyspnea)</p>
+
+    <div class="main-container">
+        <div class="left-panel">
+            <h3>1. 事前確率 (臨床的直感)</h3>
+            <p style="font-size:12px; color:#7f8c8d;">患者の第一印象で、各疾患の疑い度合いを設定してください。</p>
+            <div class="slider-group">
+                <div class="slider-label"><span style="color:#e74c3c;">❤ 心不全 (AHF)</span> <span id="preAhfVal">30%</span></div>
+                <input type="range" id="ahfSlider" min="1" max="90" value="30" oninput="update()">
+            </div>
+            <div class="slider-group">
+                <div class="slider-label"><span style="color:#f39c12;">💨 COPD/喘息</span> <span id="preCopdVal">30%</span></div>
+                <input type="range" id="copdSlider" min="1" max="90" value="30" oninput="update()">
+            </div>
+            <div class="slider-group">
+                <div class="slider-label"><span style="color:#27ae60;">🦠 肺炎 (Pneumonia)</span> <span id="prePnaVal">30%</span></div>
+                <input type="range" id="pnaSlider" min="1" max="90" value="30" oninput="update()">
+            </div>
+
+            <h3 style="margin-top:30px;">2. 身体所見・バイタル</h3>
+            <div id="findings-container">
+                </div>
+            <button onclick="resetFindings()" style="margin-top:15px; width:100%; padding:8px; cursor:pointer; background:#eee; border:none; border-radius:4px;">所見をリセット</button>
+        </div>
+
+        <div class="right-panel">
+            <h3>診断レース状況 (事後確率)</h3>
+            <p style="font-size:12px; color:#7f8c8d; margin-bottom:25px;">入力された所見に基づき、各疾患の可能性がリアルタイムに変動します。</p>
+
+            <div class="disease-bar-group">
+                <div class="disease-header">
+                    <span style="color:#e74c3c;">❤ 心不全 (AHF)</span>
+                    <span class="prob-text" id="postAhfVal">--%</span>
+                </div>
+                <div class="bar-container">
+                    <div id="ahfBar" class="bar-fill ahf-color" style="width: 30%;"></div>
+                </div>
+            </div>
+
+            <div class="disease-bar-group">
+                <div class="disease-header">
+                    <span style="color:#f39c12;">💨 COPD/喘息</span>
+                    <span class="prob-text" id="postCopdVal">--%</span>
+                </div>
+                <div class="bar-container">
+                    <div id="copdBar" class="bar-fill copd-color" style="width: 30%;"></div>
+                </div>
+            </div>
+
+            <div class="disease-bar-group">
+                <div class="disease-header">
+                    <span style="color:#27ae60;">🦠 肺炎 (Pneumonia)</span>
+                    <span class="prob-text" id="postPnaVal">--%</span>
+                </div>
+                <div class="bar-container">
+                    <div id="pnaBar" class="bar-fill pna-color" style="width: 30%;"></div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+<script>
+    // --- データベース定義 ---
+    // 各所見が、各疾患に対して持つLRを定義します。
+    // lr_ahf:心不全, lr_copd:COPD, lr_pna:肺炎
+    // neutral(中立)はLR 1.0とします。
+    const findingsDB = [
+        { id: 'fever', label: '発熱 (>38℃)', lr_ahf: 1.0, lr_copd: 1.2, lr_pna: 5.0 },
+        { id: 's3', label: 'Ⅲ音 (S3)', lr_ahf: 11.0, lr_copd: 1.0, lr_pna: 1.0 },
+        { id: 'jvd', label: '頸静脈怒張 (JVD)', lr_ahf: 5.1, lr_copd: 1.5, lr_pna: 1.0 },
+        { id: 'edema', label: '下腿浮腫', lr_ahf: 2.3, lr_copd: 1.2, lr_pna: 1.0 },
+        { id: 'crackles', label: '肺野ラ音 (Crackles)', lr_ahf: 2.8, lr_copd: 0.8, lr_pna: 2.5 },
+        { id: 'wheeze', label: '喘鳴 (Wheezing)', lr_ahf: 1.5, lr_copd: 10.0, lr_pna: 1.2 },
+        { id: 'history_ahf', label: '既往歴：心不全', lr_ahf: 5.8, lr_copd: 1.1, lr_pna: 1.0 },
+        { id: 'history_copd', label: '既往歴：COPD/喘息', lr_ahf: 1.1, lr_copd: 5.0, lr_pna: 1.0 }
+    ];
+
+    // UI生成
+    const container = document.getElementById('findings-container');
+    findingsDB.forEach(item => {
+        const div = document.createElement('div');
+        div.className = 'finding-item';
+        div.innerHTML = `
+            <span class="finding-label">${item.label}</span>
+            <div class="toggle-btn">
+                <input type="radio" id="${item.id}_neg" name="${item.id}" value="neg" checked onchange="update()">
+                <label for="${item.id}_neg">なし</label>
+                <input type="radio" id="${item.id}_pos" name="${item.id}" value="pos" onchange="update()">
+                <label for="${item.id}_pos">あり</label>
+            </div>
+        `;
+        container.appendChild(div);
+    });
+
+    // 計算ロジック
+    function calculatePostProb(preProb, diseaseKey) {
+        let odds = preProb / (100 - preProb);
+        
+        findingsDB.forEach(item => {
+            // 「あり」が選択されている場合のみLRを掛ける
+            if(document.getElementById(item.id + '_pos').checked) {
+                odds *= item[diseaseKey];
+            }
+            // ※今回はシンプル化のため、陰性LRはすべて1.0(中立)として計算しています。
+            // 実際には陰性尤度比も設定することで精度が増します。
+        });
+        
+        return (odds / (1 + odds)) * 100;
+    }
+
+    // 画面更新
+    function update() {
+        // 1. 事前確率の取得と表示更新
+        const preAhf = parseInt(document.getElementById('ahfSlider').value);
+        const preCopd = parseInt(document.getElementById('copdSlider').value);
+        const prePna = parseInt(document.getElementById('pnaSlider').value);
+        
+        document.getElementById('preAhfVal').innerText = preAhf + "%";
+        document.getElementById('preCopdVal').innerText = preCopd + "%";
+        document.getElementById('prePnaVal').innerText = prePna + "%";
+
+        // 2. 各疾患の事後確率計算
+        const postAhf = calculatePostProb(preAhf, 'lr_ahf');
+        const postCopd = calculatePostProb(preCopd, 'lr_copd');
+        const postPna = calculatePostProb(prePna, 'lr_pna');
+
+        // 3. 結果バーの更新
+        setBar('ahfBar', 'postAhfVal', postAhf);
+        setBar('copdBar', 'postCopdVal', postCopd);
+        setBar('pnaBar', 'postPnaVal', postPna);
+    }
+
+    function setBar(barId, textId, prob) {
+        document.getElementById(barId).style.width = prob + "%";
+        document.getElementById(textId).innerText = prob.toFixed(1) + "%";
+    }
+
+    function resetFindings() {
+        findingsDB.forEach(item => {
+            document.getElementById(item.id + '_neg').checked = true;
+        });
+        update();
+    }
+
+    // 初期化
+    update();
+
+</script>
+</body>
+</html>
